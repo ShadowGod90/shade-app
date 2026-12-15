@@ -14,6 +14,17 @@ function toE164(raw) {
   return "+98" + digits;
 }
 
+function errText(err) {
+  if (!err) return "unknown";
+  const parts = [];
+  if (err.code) parts.push(String(err.code));
+  if (err.message) parts.push(String(err.message));
+  if (parts.length === 0) {
+    try { parts.push(JSON.stringify(err)); } catch { parts.push(String(err)); }
+  }
+  return parts.join(" | ");
+}
+
 export default function App() {
   const [step, setStep] = useState("checking");
   const [phone, setPhone] = useState("");
@@ -54,7 +65,7 @@ export default function App() {
     });
     const failed = FirebaseAuthentication.addListener("phoneVerificationFailed", (e) => {
       setBusy(false);
-      setError((e && e.message) || "ارسال کد ناموفق بود");
+      setError("Firebase: " + errText(e));
     });
     const done = FirebaseAuthentication.addListener("phoneVerificationCompleted", () => {
       Preferences.set({ key: PHONE_KEY, value: phoneRef.current });
@@ -80,8 +91,8 @@ export default function App() {
     phoneRef.current = phone;
     try {
       await FirebaseAuthentication.signInWithPhoneNumber({ phoneNumber: toE164(phone) });
-    } catch {
-      setError("ارسال کد ناموفق بود. اتصال اینترنت را بررسی کن.");
+    } catch (err) {
+      setError("Error: " + errText(err));
       setBusy(false);
     }
   }
@@ -100,8 +111,8 @@ export default function App() {
       });
       await Preferences.set({ key: PHONE_KEY, value: phone });
       setStep("profile");
-    } catch {
-      setError("کد وارد شده اشتباه است");
+    } catch (err) {
+      setError("Error: " + errText(err));
     }
     setBusy(false);
   }
@@ -217,9 +228,9 @@ export default function App() {
         )}
 
         {error && step !== "home" && (
-          <p className="text-xs text-red-400 w-full text-right mt-3">{error}</p>
+          <p dir="ltr" className="text-xs text-red-400 w-full text-left mt-3 break-words">{error}</p>
         )}
       </div>
     </div>
   );
-      }
+                                                    }
