@@ -5,5 +5,11 @@
   "server": {
     "androidScheme": "https"
   },
-  "backgroundColor": "#0B0D12"
+  "backgroundColor": "#0B0D12",
+  "plugins": {
+    "FirebaseAuthentication": {
+      "skipNativeAuth": false,
+      "providers": ["phone"]
+    }
+  }
 }
