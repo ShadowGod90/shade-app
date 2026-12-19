@@ -1,244 +1,323 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Preferences } from "@capacitor/preferences";
+import { App as CapApp } from "@capacitor/app";
 import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
+import { themeVars } from "./lib/theme";
+import { getUser, subscribeChats, subscribeBlocked } from "./lib/db";
+import { chatTitle, chatAvatar, otherUid } from "./lib/chatinfo";
+import AuthScreen from "./screens/AuthScreen";
+import ProfileForm from "./screens/ProfileForm";
+import ChatList from "./screens/ChatList";
+import ChatView from "./screens/ChatView";
+import NewChat from "./screens/NewChat";
+import NewRoom from "./screens/NewRoom";
+import Explore from "./screens/Explore";
+import Settings from "./screens/Settings";
+import CallScreen from "./screens/CallScreen";
 
-const PROFILE_KEY = "shade_profile";
-
-function errText(err) {
-  if (!err) return "unknown";
-  const parts = [];
-  if (err.code) parts.push(String(err.code));
-  if (err.message) parts.push(String(err.message));
-  if (parts.length === 0) {
-    try { parts.push(JSON.stringify(err)); } catch { parts.push(String(err)); }
-  }
-  return parts.join(" | ");
-}
-
-function friendly(err) {
-  const t = errText(err).toLowerCase();
-  if (t.includes("email-already-in-use") || t.includes("already in use")) return "این ایمیل قبلاً ثبت‌نام کرده";
-  if (t.includes("weak-password") || t.includes("at least 6")) return "رمز عبور ضعیفه (حداقل ۶ کاراکتر)";
-  if (t.includes("invalid-email") || t.includes("badly formatted")) return "ایمیل معتبر نیست";
-  if (
-    t.includes("invalid-credential") || t.includes("wrong-password") ||
-    t.includes("user-not-found") || t.includes("password is invalid") ||
-    t.includes("no user record") || t.includes("credential is incorrect")
-  ) return "ایمیل یا رمز عبور اشتباهه";
-  if (t.includes("network")) return "اتصال اینترنت (یا فیلترشکن) را بررسی کن";
-  return "خطا در انجام کار";
-}
+const THEME_KEY = "shade_theme";
+const WALL_KEY = "shade_wallpapers";
 
 export default function App() {
   const [step, setStep] = useState("checking");
-  const [mode, setMode] = useState("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [username, setUsername] = useState("");
-  const [uid, setUid] = useState("");
-  const [error, setError] = useState("");
-  const [detail, setDetail] = useState("");
-  const [info, setInfo] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [authUser, setAuthUser] = useState(null);
+  const [me, setMe] = useState(null);
+  const [theme, setTheme] = useState("dark");
+  const [wallpapers, setWallpapers] = useState({});
+  const [chats, setChats] = useState([]);
+  const [blocked, setBlocked] = useState([]);
+  const [profiles, setProfiles] = useState({});
+  const [screen, setScreen] = useState("list");
+  const [roomType, setRoomType] = useState("group");
+  const [activeId, setActiveId] = useState(null);
+  const [call, setCall] = useState(null);
+  const requested = useRef({});
+  const nav = useRef({ screen: "list", call: null, step: "checking" });
+  nav.current = { screen, call, step };
+
+  async function loadMe(user) {
+    setAuthUser(user);
+    try {
+      const p = await getUser(user.uid);
+      if (p && p.username) {
+        setMe({
+          uid: user.uid,
+          email: user.email || "",
+          username: p.username,
+          bio: p.bio || "",
+          avatar: p.avatar || "",
+        });
+        setScreen("list");
+        setStep("main");
+      } else {
+        setStep("profile");
+      }
+    } catch {
+      setStep("offline");
+    }
+  }
 
   useEffect(() => {
     (async () => {
       try {
+        const t = await Preferences.get({ key: THEME_KEY });
+        if (t.value) setTheme(t.value);
+        const w = await Preferences.get({ key: WALL_KEY });
+        if (w.value) {
+          try {
+            setWallpapers(JSON.parse(w.value));
+          } catch {}
+        }
+      } catch {}
+      try {
         const res = await FirebaseAuthentication.getCurrentUser();
-        const user = res && res.user;
-        if (!user) {
-          setStep("auth");
-          return;
-        }
-        setUid(user.uid);
-        setEmail(user.email || "");
-        const pr = await Preferences.get({ key: PROFILE_KEY });
-        if (pr.value) {
-          const p = JSON.parse(pr.value);
-          if (p.uid === user.uid && p.username) {
-            setUsername(p.username);
-            setStep("home");
-            return;
-          }
-        }
-        setStep("profile");
+        if (res && res.user) await loadMe(res.user);
+        else setStep("auth");
       } catch {
         setStep("auth");
       }
     })();
   }, []);
 
-  function fail(err) {
-    setError(friendly(err));
-    setDetail(errText(err));
-  }
-
-  async function submit() {
-    const em = email.trim();
-    if (!em || !password) {
-      setError("ایمیل و رمز عبور را وارد کن");
-      return;
-    }
-    setError("");
-    setDetail("");
-    setInfo("");
-    setBusy(true);
-    try {
-      const opts = { email: em, password };
-      const res = mode === "register"
-        ? await FirebaseAuthentication.createUserWithEmailAndPassword(opts)
-        : await FirebaseAuthentication.signInWithEmailAndPassword(opts);
-      const user = res && res.user;
-      setUid(user ? user.uid : "");
-      const pr = await Preferences.get({ key: PROFILE_KEY });
-      if (pr.value && user) {
-        const p = JSON.parse(pr.value);
-        if (p.uid === user.uid && p.username) {
-          setUsername(p.username);
-          setStep("home");
-          setBusy(false);
-          return;
-        }
+  useEffect(() => {
+    let handle = null;
+    let cancelled = false;
+    CapApp.addListener("backButton", () => {
+      const n = nav.current;
+      if (n.call) {
+        setCall(null);
+        return;
       }
-      setStep("profile");
-    } catch (err) {
-      fail(err);
-    }
-    setBusy(false);
+      if (n.step === "main" && n.screen === "editprofile") {
+        setScreen("settings");
+        return;
+      }
+      if (n.step === "main" && n.screen !== "list") {
+        setScreen("list");
+        return;
+      }
+      CapApp.exitApp();
+    }).then((h) => {
+      if (cancelled) h.remove();
+      else handle = h;
+    });
+    return () => {
+      cancelled = true;
+      if (handle) handle.remove();
+    };
+  }, []);
+
+  const myUid = me ? me.uid : "";
+
+  useEffect(() => {
+    if (!myUid) return undefined;
+    const u1 = subscribeChats(myUid, setChats);
+    const u2 = subscribeBlocked(myUid, setBlocked);
+    return () => {
+      u1();
+      u2();
+    };
+  }, [myUid]);
+
+  function ensureProfiles(uids) {
+    uids.forEach((uid) => {
+      if (!uid || requested.current[uid]) return;
+      requested.current[uid] = true;
+      getUser(uid)
+        .then((u) => {
+          if (u) setProfiles((p) => ({ ...p, [uid]: u }));
+        })
+        .catch(() => {
+          requested.current[uid] = false;
+        });
+    });
   }
 
-  async function resetPassword() {
-    const em = email.trim();
-    if (!em) {
-      setError("اول ایمیلت را وارد کن");
-      return;
-    }
-    setError("");
-    setDetail("");
-    try {
-      await FirebaseAuthentication.sendPasswordResetEmail({ email: em });
-      setInfo("ایمیل بازیابی رمز عبور فرستاده شد");
-    } catch (err) {
-      fail(err);
-    }
+  useEffect(() => {
+    if (!myUid) return;
+    ensureProfiles(chats.filter((c) => c.type === "direct").map((c) => otherUid(c, myUid)));
+  }, [chats]);
+
+  function openChat(id) {
+    setActiveId(id);
+    setScreen("chat");
   }
 
-  async function saveProfile() {
-    const name = username.trim();
-    if (!name) {
-      setError("نام کاربری را وارد کن");
-      return;
-    }
-    await Preferences.set({ key: PROFILE_KEY, value: JSON.stringify({ uid, username: name }) });
-    setError("");
-    setDetail("");
-    setStep("home");
+  function changeTheme(name) {
+    setTheme(name);
+    Preferences.set({ key: THEME_KEY, value: name });
+  }
+
+  function saveWallpapers(next) {
+    setWallpapers(next);
+    Preferences.set({ key: WALL_KEY, value: JSON.stringify(next) });
+  }
+
+  function setChatWallpaper(id, data) {
+    saveWallpapers({ ...wallpapers, [id]: data });
+  }
+
+  function setDefaultWallpaper(data) {
+    const next = { ...wallpapers };
+    if (data) next.default = data;
+    else delete next.default;
+    saveWallpapers(next);
   }
 
   async function logout() {
     try {
       await FirebaseAuthentication.signOut();
     } catch {}
-    await Preferences.remove({ key: PROFILE_KEY });
-    setPassword("");
-    setUsername("");
-    setUid("");
-    setError("");
-    setDetail("");
-    setInfo("");
+    requested.current = {};
+    setMe(null);
+    setAuthUser(null);
+    setChats([]);
+    setBlocked([]);
+    setProfiles({});
+    setActiveId(null);
+    setCall(null);
+    setScreen("list");
     setStep("auth");
   }
 
-  const wrap = "w-full flex flex-col items-center justify-center px-6 text-white";
-  const box = "w-full bg-[#151821] rounded-xl px-4 py-3 text-sm outline-none text-white placeholder-gray-500 mb-3";
-  const btn = "w-full mt-2 bg-[#7C6FE0] text-white text-sm font-medium rounded-xl py-3 disabled:opacity-60";
-  const pageStyle = { height: "100dvh", background: "#0B0D12", fontFamily: "system-ui, sans-serif" };
+  const activeChat = chats.find((c) => c.id === activeId);
+  let body = null;
 
   if (step === "checking") {
-    return (
-      <div style={pageStyle} className={wrap}>
+    body = (
+      <div className="h-full flex items-center justify-center">
         <img src="/favicon.png" alt="Shade" className="w-16 h-16 rounded-2xl" />
       </div>
     );
+  } else if (step === "offline") {
+    body = (
+      <div className="h-full flex flex-col items-center justify-center px-8 text-center">
+        <p className="text-sm text-[var(--textDim)] mb-4">اتصال به سرور برقرار نشد. اینترنت (و فیلترشکن) را بررسی کن.</p>
+        <button
+          onClick={() => {
+            setStep("checking");
+            loadMe(authUser);
+          }}
+          className="bg-[#7C6FE0] text-white text-sm rounded-xl px-6 py-3"
+        >
+          تلاش دوباره
+        </button>
+      </div>
+    );
+  } else if (step === "auth") {
+    body = <AuthScreen onDone={(u) => loadMe(u)} />;
+  } else if (step === "profile" && authUser) {
+    body = (
+      <ProfileForm
+        uid={authUser.uid}
+        initial={{}}
+        title="پروفایلت رو بساز"
+        subtitle="یه نام کاربری و (اگه خواستی) عکس انتخاب کن"
+        submitLabel="ادامه"
+        onSaved={(p) => {
+          setMe({ uid: authUser.uid, email: authUser.email || "", ...p });
+          setScreen("list");
+          setStep("main");
+        }}
+      />
+    );
+  } else if (step === "main" && me) {
+    if (screen === "list") {
+      body = (
+        <ChatList
+          me={me}
+          chats={chats}
+          profiles={profiles}
+          onOpen={openChat}
+          onNewChat={() => setScreen("newchat")}
+          onNewRoom={(t) => {
+            setRoomType(t);
+            setScreen("newroom");
+          }}
+          onExplore={() => setScreen("explore")}
+          onSettings={() => setScreen("settings")}
+        />
+      );
+    } else if (screen === "chat") {
+      body = activeChat ? (
+        <ChatView
+          key={activeChat.id}
+          me={me}
+          chat={activeChat}
+          chats={chats}
+          profiles={profiles}
+          blocked={blocked}
+          wallpaper={wallpapers[activeChat.id] || wallpapers.default || ""}
+          ensureProfiles={ensureProfiles}
+          onBack={() => setScreen("list")}
+          onCall={(type) =>
+            setCall({
+              type,
+              title: chatTitle(activeChat, me.uid, profiles),
+              avatar: chatAvatar(activeChat, me.uid, profiles),
+            })
+          }
+          onLeft={() => setScreen("list")}
+          onWallpaper={setChatWallpaper}
+        />
+      ) : (
+        <div className="h-full flex flex-col items-center justify-center">
+          <p className="text-sm text-[var(--textDim)] mb-4">در حال بارگذاری...</p>
+          <button onClick={() => setScreen("list")} className="text-xs text-[#7C6FE0]">
+            بازگشت
+          </button>
+        </div>
+      );
+    } else if (screen === "newchat") {
+      body = <NewChat me={me} onBack={() => setScreen("list")} onOpenChat={openChat} />;
+    } else if (screen === "newroom") {
+      body = <NewRoom me={me} type={roomType} onBack={() => setScreen("list")} onCreated={openChat} />;
+    } else if (screen === "explore") {
+      body = <Explore me={me} onBack={() => setScreen("list")} onOpen={openChat} />;
+    } else if (screen === "settings") {
+      body = (
+        <Settings
+          me={me}
+          theme={theme}
+          wallpapers={wallpapers}
+          onTheme={changeTheme}
+          onDefaultWallpaper={setDefaultWallpaper}
+          onEditProfile={() => setScreen("editprofile")}
+          onLogout={logout}
+          onBack={() => setScreen("list")}
+        />
+      );
+    } else if (screen === "editprofile") {
+      body = (
+        <ProfileForm
+          uid={me.uid}
+          initial={me}
+          title="ویرایش پروفایل"
+          submitLabel="ذخیره"
+          onSaved={(p) => {
+            setMe({ ...me, ...p });
+            setScreen("settings");
+          }}
+          onCancel={() => setScreen("settings")}
+        />
+      );
+    }
   }
 
   return (
-    <div dir="rtl" style={pageStyle} className={wrap}>
-      <div className="w-full max-w-[340px] flex flex-col items-center">
-        <img src="/favicon.png" alt="Shade" className="w-16 h-16 rounded-2xl mb-5" />
-
-        {step === "auth" && (
-          <>
-            <h1 className="text-xl font-medium mb-1.5">
-              {mode === "register" ? "ساخت حساب جدید" : "ورود به Shade"}
-            </h1>
-            <p className="text-sm text-gray-400 text-center mb-6">
-              {mode === "register" ? "ایمیل و یه رمز عبور انتخاب کن" : "ایمیل و رمز عبورت را وارد کن"}
-            </p>
-            <input
-              type="email"
-              dir="ltr"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="email@example.com"
-              className={box + " text-left"}
-            />
-            <input
-              type="password"
-              dir="ltr"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="رمز عبور (حداقل ۶ کاراکتر)"
-              className={box + " text-left"}
-            />
-            <button onClick={submit} disabled={busy} className={btn}>
-              {busy ? "لطفاً صبر کن..." : mode === "register" ? "ثبت‌نام" : "ورود"}
-            </button>
-            <button
-              onClick={() => { setMode(mode === "register" ? "login" : "register"); setError(""); setDetail(""); setInfo(""); }}
-              className="text-xs text-gray-400 mt-4"
-            >
-              {mode === "register" ? "قبلاً حساب ساخته‌ام، ورود" : "حساب ندارم، ساخت حساب جدید"}
-            </button>
-            {mode === "login" && (
-              <button onClick={resetPassword} className="text-xs text-gray-500 mt-3">
-                فراموشی رمز عبور
-              </button>
-            )}
-          </>
-        )}
-
-        {step === "profile" && (
-          <>
-            <h1 className="text-xl font-medium mb-1.5">پروفایلت رو بساز</h1>
-            <p className="text-sm text-gray-400 text-center mb-6">یه نام کاربری انتخاب کن</p>
-            <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="نام کاربری"
-              className={box}
-            />
-            <button onClick={saveProfile} className={btn}>ادامه</button>
-          </>
-        )}
-
-        {step === "home" && (
-          <>
-            <h1 className="text-xl font-medium mb-2">خوش اومدی {username}</h1>
-            <p dir="ltr" className="text-xs text-gray-500 mb-4">{email}</p>
-            <p className="text-sm text-gray-400 text-center mb-6">
-              ورود با موفقیت انجام شد. قابلیت‌های چت رو در مرحله‌های بعد اضافه می‌کنیم.
-            </p>
-            <button onClick={logout} className={btn}>خروج از حساب</button>
-          </>
-        )}
-
-        {info && <p className="text-xs text-green-400 w-full text-right mt-3">{info}</p>}
-        {error && <p className="text-xs text-red-400 w-full text-right mt-3">{error}</p>}
-        {detail && (
-          <p dir="ltr" className="text-[10px] text-gray-600 w-full text-left mt-1 break-words">{detail}</p>
-        )}
-      </div>
+    <div
+      dir="rtl"
+      className="relative overflow-hidden bg-[var(--bg)] text-[var(--text)]"
+      style={{
+        ...themeVars(theme),
+        height: "100dvh",
+        fontFamily: "system-ui, sans-serif",
+        paddingTop: "env(safe-area-inset-top)",
+        paddingBottom: "env(safe-area-inset-bottom)",
+      }}
+    >
+      {body}
+      {call && <CallScreen title={call.title} avatar={call.avatar} type={call.type} onEnd={() => setCall(null)} />}
     </div>
   );
-              }
+}
