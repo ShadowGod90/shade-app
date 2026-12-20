@@ -1,5 +1,6 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getFirestore } from "firebase/firestore";
+import { initializeFirestore } from "firebase/firestore";
+import { initializeAuth, getAuth, indexedDBLocalPersistence } from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDL3fIB7x-mt8eLRpNeuxIoWt_nneWg5kU",
@@ -11,4 +12,13 @@ const firebaseConfig = {
 };
 
 export const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
-export const db = getFirestore(firebaseApp);
+
+export const db = initializeFirestore(firebaseApp, { experimentalAutoDetectLongPolling: true });
+
+let authInstance;
+try {
+  authInstance = initializeAuth(firebaseApp, { persistence: indexedDBLocalPersistence });
+} catch (e) {
+  authInstance = getAuth(firebaseApp);
+}
+export const auth = authInstance;
