@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
+import { auth } from "../firebaseConfig";
 
 function errText(err) {
   if (!err) return "unknown";
@@ -29,7 +30,7 @@ function friendly(err) {
     t.includes("no user record") ||
     t.includes("credential is incorrect")
   )
-    return "ایمیل یا رمز عبور اشتباهه";
+    return "ایمیل یا رمز عبورت اشتباهه";
   if (t.includes("network")) return "اتصال اینترنت (یا فیلترشکن) را بررسی کن";
   return "خطا در انجام کار";
 }
@@ -59,12 +60,11 @@ export default function AuthScreen({ onDone }) {
     setInfo("");
     setBusy(true);
     try {
-      const opts = { email: em, password };
-      const res =
+      const cred =
         mode === "register"
-          ? await FirebaseAuthentication.createUserWithEmailAndPassword(opts)
-          : await FirebaseAuthentication.signInWithEmailAndPassword(opts);
-      if (res && res.user) onDone(res.user);
+          ? await createUserWithEmailAndPassword(auth, em, password)
+          : await signInWithEmailAndPassword(auth, em, password);
+      if (cred && cred.user) onDone(cred.user);
     } catch (err) {
       fail(err);
     }
@@ -80,7 +80,7 @@ export default function AuthScreen({ onDone }) {
     setError("");
     setDetail("");
     try {
-      await FirebaseAuthentication.sendPasswordResetEmail({ email: em });
+      await sendPasswordResetEmail(auth, em);
       setInfo("ایمیل بازیابی رمز عبور فرستاده شد");
     } catch (err) {
       fail(err);
@@ -149,4 +149,4 @@ export default function AuthScreen({ onDone }) {
       </div>
     </div>
   );
-  }
+}
