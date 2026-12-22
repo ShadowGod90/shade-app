@@ -1,5 +1,9 @@
 import React, { useState } from "react";
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+} from "firebase/auth";
 import { auth } from "../firebaseConfig";
 
 function errText(err) {
@@ -30,7 +34,7 @@ function friendly(err) {
     t.includes("no user record") ||
     t.includes("credential is incorrect")
   )
-    return "ایمیل یا رمز عبورت اشتباهه";
+    return "ایمیل یا رمز عبور اشتباهه";
   if (t.includes("network")) return "اتصال اینترنت (یا فیلترشکن) را بررسی کن";
   return "خطا در انجام کار";
 }
