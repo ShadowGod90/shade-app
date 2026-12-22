@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Preferences } from "@capacitor/preferences";
 import { App as CapApp } from "@capacitor/app";
-import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
+import { onAuthStateChanged, signOut } from "firebase/auth";
+import { auth } from "./firebaseConfig";
 import { themeVars } from "./lib/theme";
 import { getUser, subscribeChats, subscribeBlocked } from "./lib/db";
 import { chatTitle, chatAvatar, otherUid } from "./lib/chatinfo";
@@ -18,6 +19,20 @@ import CallScreen from "./screens/CallScreen";
 const THEME_KEY = "shade_theme";
 const WALL_KEY = "shade_wallpapers";
 
+function firstAuthUser() {
+  return new Promise((resolve) => {
+    let done = false;
+    let un = null;
+    un = onAuthStateChanged(auth, (u) => {
+      if (done) return;
+      done = true;
+      resolve(u);
+      if (un) un();
+    });
+    if (done && un) un();
+  });
+}
+
 export default function App() {
   const [step, setStep] = useState("checking");
   const [authUser, setAuthUser] = useState(null);
@@ -31,6 +46,7 @@ export default function App() {
   const [roomType, setRoomType] = useState("group");
   const [activeId, setActiveId] = useState(null);
   const [call, setCall] = useState(null);
+  const [loadError, setLoadError] = useState("");
   const requested = useRef({});
   const nav = useRef({ screen: "list", call: null, step: "checking" });
   nav.current = { screen, call, step };
@@ -52,7 +68,8 @@ export default function App() {
       } else {
         setStep("profile");
       }
-    } catch {
+    } catch (err) {
+      setLoadError(String((err && err.code) || "") + " " + String((err && err.message) || err));
       setStep("offline");
     }
   }
@@ -70,8 +87,8 @@ export default function App() {
         }
       } catch {}
       try {
-        const res = await FirebaseAuthentication.getCurrentUser();
-        if (res && res.user) await loadMe(res.user);
+        const user = await firstAuthUser();
+        if (user) await loadMe(user);
         else setStep("auth");
       } catch {
         setStep("auth");
@@ -166,7 +183,7 @@ export default function App() {
 
   async function logout() {
     try {
-      await FirebaseAuthentication.signOut();
+      await signOut(auth);
     } catch {}
     requested.current = {};
     setMe(null);
@@ -193,6 +210,9 @@ export default function App() {
     body = (
       <div className="h-full flex flex-col items-center justify-center px-8 text-center">
         <p className="text-sm text-[var(--textDim)] mb-4">اتصال به سرور برقرار نشد. اینترنت (و فیلترشکن) را بررسی کن.</p>
+        {loadError && (
+          <p dir="ltr" className="text-[10px] text-[var(--textFaint)] mb-4 break-words">{loadError}</p>
+        )}
         <button
           onClick={() => {
             setStep("checking");
