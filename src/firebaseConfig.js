@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { initializeFirestore } from "firebase/firestore";
+import { initializeFirestore, getFirestore } from "firebase/firestore";
 import { initializeAuth, getAuth, indexedDBLocalPersistence } from "firebase/auth";
 
 const firebaseConfig = {
@@ -13,12 +13,18 @@ const firebaseConfig = {
 
 export const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-export const db = initializeFirestore(firebaseApp, { experimentalAutoDetectLongPolling: true });
+let firestore;
+try {
+  firestore = initializeFirestore(firebaseApp, { experimentalAutoDetectLongPolling: true });
+} catch {
+  firestore = getFirestore(firebaseApp);
+}
+export const db = firestore;
 
 let authInstance;
 try {
   authInstance = initializeAuth(firebaseApp, { persistence: indexedDBLocalPersistence });
-} catch (e) {
+} catch {
   authInstance = getAuth(firebaseApp);
 }
 export const auth = authInstance;
